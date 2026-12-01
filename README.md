@@ -2,16 +2,20 @@
 
 > *From the Spanish "granate" — pomegranate. Small fruit, packed with goodness.*
 
-A **lightweight headless CMS** written in Rust. Designed to run comfortably on a **$5 VPS** (512MB RAM) while serving content at blistering speed. Think Strapi or Directus, but without the Node.js baggage — zero cold starts, single-digit millisecond latency, and a binary measured in megabytes, not hundreds.
+A **lightweight headless CMS** written in Rust (Axum + PostgreSQL), intended to run comfortably on a small VPS. Content lives in JSONB columns, media in an S3-compatible store (Minio), and authentication is delegated to [Mangosteen](https://github.com/wandyirawan/mangosteen) via JWKS-verified RS256 JWTs.
+
+## Status
+
+**Prototype — not production-ready.** Core content-type/entry/tag CRUD, media upload, the product/variant APIs and delegated JWT verification work, but several gaps remain: JWKS keys are fetched only once at startup (no rotation refresh), there is no role/permission enforcement, the HTML product/blog/sitemap handlers in `src/api/public.rs` are not wired to any route, and the `/products/search` and `/products/{slug}` route patterns overlap. Tests require a live local PostgreSQL test database. See **Not implemented / planned** below for features that do not exist yet.
 
 ## Philosophy
 
-- **Minimal footprint** — low memory, tiny binary, fast startup
-- **No bloat** — JSONB schema-less content stored in PostgreSQL, no ORM ceremony
-- **Delegated auth** — trusts [Mangosteen](https://github.com/wandyirawan/mangosteen) (external IAM) via JWKS + RS256 JWT
-- **API-first** — every feature is exposed as a REST endpoint, built for Jamstack and mobile backends
-- **Media management** — image upload with auto-generated variants (thumb, catalog, full), stored in Minio (S3-compatible)
-- **Batteries included, but swappable** — swap the DB, swap the auth provider, the core stays small
+- **Minimal footprint** — low memory, small binary, fast startup
+- **No bloat** — JSONB content in PostgreSQL, no ORM ceremony
+- **Delegated auth** — trusts Mangosteen's JWTs; no local users table
+- **API-first** — features are exposed as REST endpoints under `/api/v1`
+- **Media management** — image upload with a thumbnail plus catalog/full variants for larger images, stored in Minio
+- **Small core, external dependencies** — PostgreSQL, Minio and Mangosteen are separate services; swapping them currently requires code changes, not just configuration
 
 ## Architecture
 
@@ -23,30 +27,30 @@ A **lightweight headless CMS** written in Rust. Designed to run comfortably on a
 │  DB: SQLite         │                     │  DB: PostgreSQL          │
 │  - Users            │                     │  - Content Types         │
 │  - Auth             │                     │  - Entries (JSONB)       │
-│  - Roles            │                     │  - Tags                  │
-└─────────────────────┘                     │  - Media + Variants      │
-                                            │  - Product Pages         │
-       ┌────────────────────┐               │  - Parent Products (G1)  │
-       │       Salak        │               │  - Product Variants (G1) │
-       │   (Inventory)      │◄──────────────│                          │
-       │  Python/FastAPI    │  COGS fetch   │  Minio (S3)              │
-       └────────────────────┘               │  - granate-media bucket  │
-                                            └──────────────────────────┘
+│  - Roles            │                     │  - Tags + Media          │
+└─────────────────────┘                     │  - Parent Products       │
+                                             │  - Product Variants      │
+        ┌────────────────────┐               │  Minio (S3) bucket       │
+        │       Salak        │ ◄─────────────│  granate-media           │
+        │   (Inventory)      │  COGS/stock   │                          │
+        │  Python/FastAPI    │               └──────────────────────────┘
+        └────────────────────┘
 ```
 
-- **No local auth** — Granate trusts Mangosteen's JWT tokens; user info comes from claims
+- **No local auth** — tokens are verified against Mangosteen's JWKS; user info comes from claims
 - **No users table** — Granate is stateless regarding identity
-- **Separate databases** — each service owns its data, no shared DB coupling
-- **JWKS-based validation** — Granate fetches JWKS from Mangosteen's `/api/.well-known/jwks.json`
+- **Separate databases** — each service owns its own data
+- **JWKS-based validation** — keys are fetched from `MANGOSTEEN_JWKS_URL` once at startup
 
 ## Quick Start
 
 ### Prerequisites
 
 - Rust 1.80+
-- PostgreSQL 16+ (or `docker-compose up -d`)
+- PostgreSQL 16+ (or an existing shared instance; see `docker-compose.yml`)
 - Minio (S3-compatible storage for media)
-- [Mangosteen](https://github.com/wandyirawan/mangosteen) running on port 4001 (provides auth)
+- [Mangosteen](https://github.com/wandyirawan/mangosteen) running on port 4001 (provides auth and JWKS)
+- Salak (optional, for product enrichment)
 
 ### Setup
 
@@ -54,197 +58,192 @@ A **lightweight headless CMS** written in Rust. Designed to run comfortably on a
 # 1. Clone and enter
 git clone https://github.com/wandyirawan/granate && cd granate
 
-# 2. Start PostgreSQL + Minio (from central infra)
-# See: https://github.com/wandyirawan/saladbuah (infra/)
+# 2. Start PostgreSQL + Minio (e.g. the shared saladbuah infra)
+#    See: https://github.com/wandyirawan/saladbuah
 
 # 3. Configure environment
 cp .env.example .env
-# Edit .env and set:
-# - DATABASE_URL=postgresql://granate:granate123@localhost:5433/granate
-# - MANGOSTEEN_URL=http://localhost:4001
-# - MANGOSTEEN_JWKS_URL=http://localhost:4001/api/.well-known/jwks.json
-# - MINIO_ENDPOINT=localhost:9000
-# - MINIO_BUCKET=granate-media
+# Set the three required values in .env:
+#   DATABASE_URL=postgresql://granate:<password>@localhost:5433/granate
+#   MANGOSTEEN_URL=http://localhost:4001
+#   MANGOSTEEN_JWKS_URL=http://localhost:4001/api/.well-known/jwks.json
+# Everything else has a safe local default.
 
-# 4. Run
+# 4. Run (migrations are applied automatically at startup)
 cargo run
 ```
 
-The server starts on `http://localhost:3000`.
+The server listens on `http://localhost:4004` by default (`PORT`).
 
 ### Environment Variables
 
-| Variable | Description | Default |
-|---|---|---|
-| `DATABASE_URL` | PostgreSQL connection string | — |
-| `MANGOSTEEN_URL` | Mangosteen base URL | `http://localhost:4001` |
-| `MANGOSTEEN_JWKS_URL` | Mangosteen JWKS endpoint | `http://localhost:4001/api/.well-known/jwks.json` |
-| `MINIO_ENDPOINT` | Minio S3 endpoint | `localhost:9000` |
-| `MINIO_ACCESS_KEY` | Minio access key | `pomegranate` |
-| `MINIO_SECRET_KEY` | Minio secret key | `pomegranate123` |
-| `MINIO_BUCKET` | Minio bucket name | `granate-media` |
-| `PORT` | HTTP listen port | `3000` |
-| `SALAK_URL` | Salak inventory API URL | `http://localhost:4002` |
+Read by `src/config.rs`. Only the first three are required; startup fails if any of them is missing.
+
+| Variable | Required | Description | Default |
+|---|---|---|---|
+| `DATABASE_URL` | Yes | PostgreSQL connection string | — |
+| `MANGOSTEEN_URL` | Yes | Mangosteen base URL (for login/register/me proxying) | — |
+| `MANGOSTEEN_JWKS_URL` | Yes | JWKS endpoint used to verify RS256 JWTs | — |
+| `MANGOSTEEN_JWT_ISSUER` | No | Expected `iss` claim; when set it must match | — |
+| `MANGOSTEEN_JWT_AUDIENCE` | No | Expected `aud` claim; when set it must match | — |
+| `MUTATING_ROLES` | No | Roles allowed to call mutating routes; `*` allows all | `admin,superadmin` |
+| `CORS_ALLOWED_ORIGINS` | No | Comma-separated browser origins; `*` allows any | empty (same-origin only) |
+| `PUBLIC_BASE_URL` | No | Base URL for absolute links in `sitemap.xml` | `https://localhost:4004` |
+| `SALAK_URL` | No | Salak inventory API base URL | `http://localhost:4002` |
+| `MINIO_ENDPOINT` | No | Minio endpoint as `host:port` or full URL | `localhost:9000` |
+| `MINIO_ACCESS_KEY` | No | Minio access key | — (media disabled if unset) |
+| `MINIO_SECRET_KEY` | No | Minio secret key | — (media disabled if unset) |
+| `MINIO_BUCKET` | No | S3 bucket, created at startup if absent | `granate-media` |
+| `PORT` | No | HTTP listen port | `4004` |
+| `TEST_DATABASE_URL` | For tests only | PostgreSQL URL used by the test suite | — |
+
+`RUST_LOG` is optional and only controls tracing verbosity (e.g. `RUST_LOG=granate=debug`); it is not read by `Config`.
+
+> Note: older configs referenced `MANGOSTEEN_JWT_PUBLIC_KEY_FILE` and a checked-in `mangosteen_public_key.pem`. Neither is used — verification goes through `MANGOSTEEN_JWKS_URL`.
 
 ## API
 
-All endpoints under `/api/v1`. Public routes (no auth): `/auth/login`, `/auth/register`, `/health`. Protected routes require JWT in `Authorization: Bearer <token>` header.
+Public content routes (`/p/{slug}`, `/blog/{slug}`, `/sitemap.xml`) and `GET /health` need no token. Everything under `/api/v1` except login/register requires an `Authorization: Bearer <token>` header with a valid Mangosteen JWT.
 
-### Auth Endpoints
-
-```bash
-# Register new user (proxy to Mangosteen)
-POST /api/v1/auth/register
-Body: {"email": "user@example.com", "password": "***", "name": "Optional"}
-
-# Login (proxy to Mangosteen)
-POST /api/v1/auth/login
-Body: {"email": "user@example.com", "password": "***"}
-Response: {"access_token": "***", "refresh_token": "***", "expires_in": 3600}
-
-# Get current user info (requires JWT)
-GET /api/v1/auth/me
-Header: Authorization: Bearer <token>
-```
-
-### Content Types
+### Public
 
 ```bash
-POST   /api/v1/content-types       Create
-GET    /api/v1/content-types       List all
-GET    /api/v1/content-types/{id}  Get by ID
-PUT    /api/v1/content-types/{id}  Update
-DELETE /api/v1/content-types/{id}  Delete
+GET  /health                      # {"status":"healthy","service":"granate"}
+POST /api/v1/auth/login           # proxy to Mangosteen /api/auth/login
+POST /api/v1/auth/register        # proxy to Mangosteen /api/auth/register
+GET  /p/{slug}                    # HTML product page (published products only)
+GET  /blog/{slug}                 # HTML blog post (published entries only)
+GET  /sitemap.xml                 # XML sitemap of published products + posts
 ```
 
-### Entries
+Login/register body: `{"email":"...","password":"..."}` (register also accepts `name`); response: `{"access_token":"...","refresh_token":"...","expires_in":3600}`.
+
+### Protected (require Bearer JWT)
 
 ```bash
-POST   /api/v1/entries             Create
-GET    /api/v1/entries             List all
-GET    /api/v1/entries/{id}        Get by ID
-PUT    /api/v1/entries/{id}        Update
-DELETE /api/v1/entries/{id}        Delete
+# Auth
+GET    /api/v1/auth/me                  # proxy to Mangosteen /api/users/me
+
+# Content types
+POST   /api/v1/content-types
+GET    /api/v1/content-types
+GET    /api/v1/content-types/{id}
+PUT    /api/v1/content-types/{id}
+DELETE /api/v1/content-types/{id}
+
+# Entries
+POST   /api/v1/entries
+GET    /api/v1/entries
+GET    /api/v1/entries/{id}             # entry + attached tags
+PUT    /api/v1/entries/{id}
+DELETE /api/v1/entries/{id}
+
+# Tags
+POST   /api/v1/tags
+GET    /api/v1/tags
+PUT    /api/v1/tags/{id}                # rename tag
+DELETE /api/v1/tags/{id}
+POST   /api/v1/entries/{entry_id}/tags/{tag_id}    # attach (idempotent)
+DELETE /api/v1/entries/{entry_id}/tags/{tag_id}    # detach (idempotent)
+
+# Media
+POST   /api/v1/media/upload             # multipart field "file"; images only, max 10MB
+GET    /api/v1/media                    # latest 50 uploads
+
+# Products
+GET    /api/v1/products
+POST   /api/v1/products
+GET    /api/v1/products/slug/{slug}     # variants + Salak enrichment
+GET    /api/v1/products/search?q=...    # ILIKE on name/slug, max 20 results
+GET    /api/v1/products/{id}
+PUT    /api/v1/products/{id}
+DELETE /api/v1/products/{id}            # soft delete: status = 'archived'
+POST   /api/v1/products/{id}/variants
+DELETE /api/v1/products/{id}/variants/{variant_id}
+PUT    /api/v1/products/{id}/seo        # update seo_title/description/keywords
+
+# Health (also registered behind auth)
+GET    /api/v1/health
 ```
 
-### Tags
+> Route pattern note: `/products/slug/{slug}` uses a static segment because axum rejects two different parameter names (`{slug}` and `{id}`) at the same position — that combination panics at startup.
 
-```bash
-POST   /api/v1/tags                Create
-GET    /api/v1/tags                List all
-DELETE /api/v1/tags/{id}           Delete
-```
+`GET /products/slug/{slug}` looks up each variant's SKU in one Salak list call. If Salak is unreachable, `salak_data` is `null` for every variant (graceful degradation).
 
-### Media
+### Authorization
 
-```bash
-POST /api/v1/media/upload          Upload image (multipart/form-data)
-GET  /api/v1/media                 List media (latest 50)
-```
+Mutating routes (`POST`, `PUT`, `PATCH`, `DELETE`) require a token whose `role` is listed in `MUTATING_ROLES`; otherwise the API answers `403`. `exp` is always validated, `aud` must always be present, and `iss`/`aud` values are checked when `MANGOSTEEN_JWT_ISSUER` / `MANGOSTEEN_JWT_AUDIENCE` are configured. If the token carries an unknown `kid`, the JWKS is refreshed once before the request is rejected — key rotation in Mangosteen no longer requires a restart.
 
-Image upload automatically generates 3 variants:
-- **thumb** — 200×200 center crop
-- **catalog** — max 600×600, maintains aspect ratio
-- **full** — max 1200×1200
+### Media variants
 
-All stored in Minio (`granate-media` bucket) under `media/{prefix}/{uuid}/` path.
+Uploading an image always produces a compressed **original** and a **thumb** (200×200 center crop). Two further variants are produced **only when the source image is larger than the target**:
 
-```bash
-# Upload
-curl -X POST http://localhost:3000/api/v1/media/upload \
-  -H "Authorization: Bearer <token>" \
-  -F "file=@photo.jpg"
+- **catalog** — only if width or height exceeds 600 px; resized to fit 600×600, aspect ratio preserved
+- **full** — only if width or height exceeds 1200 px; resized to fit 1200×1200, aspect ratio preserved
 
-# Response includes original + variant URLs
-```
+Small images therefore have no catalog/full variants. Files are stored in the Minio bucket under `media/{first-8-uuid-chars}/{uuid}/` and the upload response lists generated variant URLs.
 
-### Products (G1 — Phase 1)
+## Not implemented / planned
 
-```bash
-POST   /api/v1/products                    Create parent product
-GET    /api/v1/products                    List all
-GET    /api/v1/products/{slug}             Get by slug (with variants + Salak enrichment)
-PUT    /api/v1/products/{id}               Update (soft delete → status='archived')
-POST   /api/v1/products/{id}/variants      Add variant (SKU, color, size)
-DELETE /api/v1/products/{id}/variants/{vid} Remove variant
-```
+The following are **not** present in this codebase:
 
-Variants are enriched with Salak data (COGS, stock) on `get_by_slug`. If Salak is unreachable, `salak_data: null` — graceful degradation.
-
-### Health
-
-```bash
-GET /health
-```
+- Webhooks, API keys, scheduled/background jobs, an admin UI, and i18n/localization
+- API versioning beyond the `/api/v1` path prefix
+- Fine-grained permission scopes: `scope` claims are parsed but only the single `role` claim is enforced
+- Pluggable storage/auth backends: PostgreSQL, Minio and Mangosteen are currently fixed choices
+- Media upload requires `MINIO_ACCESS_KEY`/`MINIO_SECRET_KEY`; without them the feature is disabled (there is no default credential)
 
 ## Database
 
-### Tables
+Tables created by the migrations in `migrations/`:
 
 | Table | Purpose |
 |---|---|
-| `content_types` | Content type definitions (schema) |
-| `entries` | Content entries (JSONB data) |
-| `tags` | Taxonomy tags |
-| `media` | Uploaded images (filename, storage_key, dimensions) |
-| `media_variants` | Image variants (thumb, catalog, full) per media |
-| `product_pages` | CMS-rich product pages linked to Salak products |
-| `product_blog_links` | Blog-to-product cross-references |
-| `parent_products` | Groupable products with option types (color, size) |
-| `product_variants` | Individual SKUs linked to parent + Salak |
+| `content_types` | Content type definitions (JSONB schema) |
+| `entries` | Content entries (JSONB `data` and `meta`) |
+| `tags`, `entry_tags` | Taxonomy tags and their entry links |
+| `media`, `media_variants` | Uploaded images and their generated variants |
+| `parent_products` | Groupable products; SEO fields live here |
+| `product_variants` | SKUs linked to a parent product and a Salak SKU |
+| `product_pages`, `product_blog_links` | Kept in the schema for future use; not used by current handlers |
+
+Migrations run automatically at startup. Their version prefixes must stay unique — sqlx stores the version as a primary key, so two files sharing a prefix make a fresh database fail to migrate.
 
 ## Auth Flow
 
-1. **Register/Login** → Granate proxies to Mangosteen, returns JWT tokens
-2. **Subsequent requests** → Include `Authorization: Bearer <token>` header
-3. **JWT Validation** → Granate fetches JWKS from Mangosteen, validates token, extracts claims (email, role)
-4. **User Info** → `GET /api/v1/auth/me` proxies to Mangosteen's `/api/users/me`
+1. `POST /api/v1/auth/login` (or `/register`) proxies to Mangosteen and returns its JWT pair.
+2. Protected requests include `Authorization: Bearer <access_token>`.
+3. The middleware reads the token's `kid`, verifies the RS256 signature against the JWKS, refreshes the JWKS once if the `kid` is unknown, and inserts claims (`sub`, `email`, `role`, `scope`, `exp`) into the request.
+4. Mutating routes additionally require a role listed in `MUTATING_ROLES`; `GET /api/v1/auth/me` proxies the token to Mangosteen's `/api/users/me`.
 
-## Why Rust?
-
-- **Memory safe, no GC** — ownership model eliminates entire classes of bugs without a garbage collector
-- **Blazing fast** — consistently ranked among the fastest web frameworks (Axum on Tokio)
-- **Tiny binary** — single ~15MB static binary vs hundreds of MB for Node/Python equivalents
-- **Low resource** — idles at ~8MB RAM, thrives where Node/Ruby/Django would OOM
-- **Fearless concurrency** — async runtime handles thousands of connections on a single thread
-- **Compile-time guarantees** — if it builds, it's free of data races, null pointers, and use-after-free
-
-## Pomegranate Full Stack
-
-Granate is the **body/CMS** of **Pomegranate** (🍎), combined with **Pome** (head frontend):
-
-- **Pome** (Head) → Bun + Hono + HTMX + Alpine.js + Pico CSS
-- **Granate** (Body) → Rust + Axum + PostgreSQL (this repo)
-- **Mangosteen** (Auth) → Go + Fiber + SQLite
-- **Salak** (Product) → Python + FastAPI + Granian
-- **Kelapa** (Ecommerce) → Elixir + Phoenix + Elm
-
-See: https://github.com/wandyirawan/saladbuah
+There is no local user store: authorization is derived from the IAM token, and the role check is the only policy enforced locally.
 
 ## Seed Data
 
-Dummy data Toko Busana Muslim — 10 produk, 58 varian:
+Dummy data for Toko Busana Muslim — 10 products, 58 variants:
 
 ```bash
-# Run against granate DB
-podman exec -i jambu-postgres psql -U postgres -d granate < seeds/seed_busana_muslim.sql
+psql "postgresql://granate:<password>@localhost:5433/granate" < seeds/seed_busana_muslim.sql
 ```
 
 | Kategori | Produk | Varian |
-|----------|--------|--------|
+|---|---|---|
 | Pria | Baju Koko, Kemeja, Celana, Sarung, Peci | 7+7+7+3+3 |
 | Wanita | Gamis, Hijab Instan, Tunik, Rok, Cardigan | 8+5+7+6+5 |
 
 ## Testing
 
-12 real tests (menggantikan 7 placeholder). Handler-level tests dengan PostgreSQL test DB.
+The suite covers handler behaviour plus HTTP-level tests that build the same router as `main.rs` (these catch extension-wiring bugs). It needs PostgreSQL with migrations applied:
 
 ```bash
-# Pastikan Jambu running + migrations di granate DB
-DATABASE_URL="postgresql://postgres:***@localhost:5433/granate" cargo test -- --test-threads=1
+make db                                            # postgres 18 on port 5433
+DATABASE_URL="postgresql://granate:<password>@localhost:5433/granate_test" \
+TEST_DATABASE_URL="postgresql://granate:<password>@localhost:5433/granate_test" \
+  cargo sqlx migrate run
+cargo test -- --test-threads=1
 ```
 
-`--test-threads=1` diperlukan karena test berbagi `granate_test` DB yang sama.
+`--test-threads=1` is needed because tests share the same database. `make test` runs the same command with the cache offline.
 
 ## Stack
 
@@ -258,6 +257,18 @@ DATABASE_URL="postgresql://postgres:***@localhost:5433/granate" cargo test -- --
 | Auth | JWKS + RS256 JWT via [jsonwebtoken](https://github.com/Keats/jsonwebtoken) |
 | Serialization | [Serde](https://serde.rs) + JSONB |
 | Observability | [Tracing](https://github.com/tokio-rs/tracing) |
+
+## Pomegranate Full Stack
+
+Granate is the **body/CMS** of **Pomegranate** (🍎), combined with **Pome** (head frontend):
+
+- **Pome** (Head) → Bun + Hono + HTMX + Alpine.js + Pico CSS
+- **Granate** (Body) → Rust + Axum + PostgreSQL (this repo)
+- **Mangosteen** (Auth) → Go + Fiber + SQLite
+- **Salak** (Product) → Python + FastAPI + Granian
+- **Kelapa** (Ecommerce) → Elixir + Phoenix + Elm
+
+See: https://github.com/wandyirawan/saladbuah
 
 ## License
 
