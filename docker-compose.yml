@@ -1,2 +1,18 @@
-# Database: uses shared central Postgres (see ../infra/docker-compose.yml)
-# Connection: postgresql://granate:granate123@localhost:5433/granate
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: ${DB_USER:-granate}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-granate}
+      POSTGRES_DB: ${DB_NAME:-granate_test}
+    ports:
+      - "${DB_PORT:-5433}:5432"
+    volumes:
+      - granate_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-granate} -d ${DB_NAME:-granate_test}"]
+      interval: 2s
+      retries: 30
+
+volumes:
+  granate_pgdata:
