@@ -1,8 +1,8 @@
-use serde::{Serialize, Deserialize};
-use uuid::Uuid;
 use chrono::{DateTime, Utc};
-use sqlx::FromRow;
+use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
+use sqlx::FromRow;
+use uuid::Uuid;
 
 #[derive(Debug, Serialize, Deserialize, FromRow)]
 pub struct ContentType {
@@ -89,6 +89,9 @@ pub struct ParentProduct {
     pub thumbnail_media_id: Option<Uuid>,
     pub option_types: JsonValue,
     pub status: String,
+    pub seo_title: Option<String>,
+    pub seo_description: Option<String>,
+    pub seo_keywords: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -143,6 +146,9 @@ pub struct UpdateParentProduct {
     pub option_types: Option<Vec<String>>,
     pub thumbnail_media_id: Option<Uuid>,
     pub status: Option<String>,
+    pub seo_title: Option<String>,
+    pub seo_description: Option<String>,
+    pub seo_keywords: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -151,4 +157,11 @@ pub struct AddVariant {
     pub option_values: Option<JsonValue>,
     pub is_default: Option<bool>,
     pub sort_order: Option<i32>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateSeoRequest {
+    pub seo_title: Option<String>,
+    pub seo_description: Option<String>,
+    pub seo_keywords: Option<String>,
 }

@@ -40,7 +40,7 @@ pub async fn login(
 ) -> Result<ResponseJson<LoginResponse>, StatusCode> {
     let client = reqwest::Client::new();
     let mangosteen_url = format!("{}/api/auth/login", config.mangosteen_url);
-    
+
     let response = client
         .post(&mangosteen_url)
         .json(&payload)
@@ -50,18 +50,18 @@ pub async fn login(
             tracing::error!("Failed to call Mangosteen login: {}", e);
             StatusCode::BAD_GATEWAY
         })?;
-    
+
     if !response.status().is_success() {
-        let status = StatusCode::from_u16(response.status().as_u16())
-            .unwrap_or(StatusCode::BAD_GATEWAY);
+        let status =
+            StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
         return Err(status);
     }
-    
+
     let login_response: LoginResponse = response.json().await.map_err(|e| {
         tracing::error!("Failed to parse Mangosteen login response: {}", e);
         StatusCode::BAD_GATEWAY
     })?;
-    
+
     Ok(ResponseJson(login_response))
 }
 
@@ -74,10 +74,10 @@ pub async fn me(
         .and_then(|h| h.to_str().ok())
         .and_then(|h| h.strip_prefix("Bearer "))
         .ok_or(StatusCode::UNAUTHORIZED)?;
-    
+
     let client = reqwest::Client::new();
     let mangosteen_url = format!("{}/api/users/me", config.mangosteen_url);
-    
+
     let response = client
         .get(&mangosteen_url)
         .header("Authorization", format!("Bearer {}", auth_header))
@@ -87,17 +87,18 @@ pub async fn me(
             tracing::error!("Failed to call Mangosteen user info: {}", e);
             StatusCode::BAD_GATEWAY
         })?;
-    
+
     if !response.status().is_success() {
-        return Err(StatusCode::from_u16(response.status().as_u16())
-            .unwrap_or(StatusCode::BAD_GATEWAY));
+        return Err(
+            StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY)
+        );
     }
-    
+
     let user_info: UserInfo = response.json().await.map_err(|e| {
         tracing::error!("Failed to parse Mangosteen user info: {}", e);
         StatusCode::BAD_GATEWAY
     })?;
-    
+
     Ok(ResponseJson(user_info))
 }
 
@@ -107,7 +108,7 @@ pub async fn register(
 ) -> Result<ResponseJson<LoginResponse>, StatusCode> {
     let client = reqwest::Client::new();
     let mangosteen_url = format!("{}/api/auth/register", config.mangosteen_url);
-    
+
     let response = client
         .post(&mangosteen_url)
         .json(&payload)
@@ -117,17 +118,17 @@ pub async fn register(
             tracing::error!("Failed to call Mangosteen register: {}", e);
             StatusCode::BAD_GATEWAY
         })?;
-    
+
     if !response.status().is_success() {
-        let status = StatusCode::from_u16(response.status().as_u16())
-            .unwrap_or(StatusCode::BAD_GATEWAY);
+        let status =
+            StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
         return Err(status);
     }
-    
+
     let login_response: LoginResponse = response.json().await.map_err(|e| {
         tracing::error!("Failed to parse Mangosteen register response: {}", e);
         StatusCode::BAD_GATEWAY
     })?;
-    
+
     Ok(ResponseJson(login_response))
 }

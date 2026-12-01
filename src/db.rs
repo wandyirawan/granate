@@ -1,5 +1,5 @@
-use sqlx::{postgres::PgPoolOptions, PgPool};
 pub use sqlx::PgPool as DbPool;
+use sqlx::{postgres::PgPoolOptions, PgPool};
 use std::time::Duration;
 
 pub async fn create_pool(database_url: &str) -> anyhow::Result<PgPool> {
@@ -8,6 +8,6 @@ pub async fn create_pool(database_url: &str) -> anyhow::Result<PgPool> {
         .acquire_timeout(Duration::from_secs(5))
         .connect(database_url)
         .await?;
-    
+
     Ok(pool)
 }
