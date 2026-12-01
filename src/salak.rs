@@ -1,8 +1,7 @@
-use reqwest;
-use serde::{Deserialize, Serialize};
 use crate::error::AppError;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SalakProduct {
     pub id: i32,
     pub name: String,
@@ -11,16 +10,18 @@ pub struct SalakProduct {
     pub stock: Option<i32>,
 }
 
+/// Ambil daftar produk dari Salak. Kalau Salak tidak terjangkau, pemanggil
+/// yang memutuskan cara degradasinya (misal `salak_data` jadi `null`).
 pub async fn list_products(base_url: &str) -> Result<Vec<SalakProduct>, AppError> {
     let url = format!("{}/products", base_url.trim_end_matches('/'));
     let client = reqwest::Client::new();
-    
+
     let response = client
         .get(&url)
         .send()
         .await
         .map_err(|e| AppError::SalakApiError(e.to_string()))?;
-    
+
     if response.status().is_success() {
         let products: Vec<SalakProduct> = response
             .json()
@@ -30,31 +31,6 @@ pub async fn list_products(base_url: &str) -> Result<Vec<SalakProduct>, AppError
     } else {
         Err(AppError::SalakApiError(format!(
             "Failed to fetch products: {}",
-            response.status()
-        )))
-    }
-}
-
-pub async fn get_product_cogs(base_url: &str, product_id: i32) -> Result<f64, AppError> {
-    let url = format!("{}/products/{}/cogs", base_url.trim_end_matches('/'), product_id);
-    let client = reqwest::Client::new();
-    
-    let response = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| AppError::SalakApiError(e.to_string()))?;
-    
-    if response.status().is_success() {
-        let cogs: f64 = response
-            .json()
-            .await
-            .map_err(|e| AppError::SalakApiError(e.to_string()))?;
-        Ok(cogs)
-    } else {
-        Err(AppError::SalakApiError(format!(
-            "Failed to fetch COGS for product {}: {}",
-            product_id,
             response.status()
         )))
     }
