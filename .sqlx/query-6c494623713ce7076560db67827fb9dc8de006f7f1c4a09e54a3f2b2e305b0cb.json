@@ -1,0 +1,96 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE parent_products\n        SET name = COALESCE($1, name),\n            description = COALESCE($2, description),\n            thumbnail_media_id = COALESCE($3, thumbnail_media_id),\n            option_types = COALESCE($4, option_types),\n            status = COALESCE($5, status),\n            seo_title = COALESCE($6, seo_title),\n            seo_description = COALESCE($7, seo_description),\n            seo_keywords = COALESCE($8, seo_keywords),\n            updated_at = NOW()\n        WHERE id = $9\n        RETURNING id, name, slug, description, thumbnail_media_id, option_types, status, seo_title, seo_description, seo_keywords, created_at, updated_at\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "slug",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "description",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "thumbnail_media_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 5,
+        "name": "option_types",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 6,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "seo_title",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "seo_description",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "seo_keywords",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 11,
+        "name": "updated_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Uuid",
+        "Jsonb",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "6c494623713ce7076560db67827fb9dc8de006f7f1c4a09e54a3f2b2e305b0cb"
+}

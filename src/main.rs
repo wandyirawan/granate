@@ -1,17 +1,18 @@
+mod api;
 mod config;
 mod db;
-mod models;
-mod api;
 mod error;
-mod middleware;
 mod media;
+mod middleware;
+mod models;
 mod salak;
+mod validation;
 
-use axum::{Router, routing::get, extract::Extension};
-use tower_http::cors::CorsLayer;
-use tower_http::trace::TraceLayer;
+use axum::{extract::Extension, routing::get, Router};
 use std::net::SocketAddr;
 use std::sync::Arc;
+use tower_http::cors::CorsLayer;
+use tower_http::trace::TraceLayer;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[tokio::main]
@@ -25,42 +26,39 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     if let Err(e) = dotenvy::dotenv() {
-        tracing::warn!(".env file not loaded: {}. Using existing environment variables.", e);
+        tracing::warn!(
+            ".env file not loaded: {}. Using existing environment variables.",
+            e
+        );
     }
 
     let config = config::Config::from_env()?;
     let config = Arc::new(config);
 
-    let pool = db::create_pool(&config.database_url).await?;
-    sqlx::migrate!().run(&pool).await?;
+    let pool = Arc::new(db::create_pool(&config.database_url).await?);
+    sqlx::migrate!().run(pool.as_ref()).await?;
 
     let jwks = middleware::jwt::fetch_jwks(&config.mangosteen_jwks_url).await?;
-    let auth_state = Arc::new(middleware::AuthState { jwks });
+    let auth_state = Arc::new(middleware::AuthState {
+        jwks: std::sync::RwLock::new(jwks),
+        jwks_url: config.mangosteen_jwks_url.clone(),
+        issuer: config.jwt_issuer.clone(),
+        audience: config.jwt_audience.clone(),
+        mutating_roles: config.mutating_roles.clone(),
+    });
 
-    // Ensure Minio bucket exists
-    {
-        let s3_config = aws_sdk_s3::Config::builder()
-            .credentials_provider(aws_sdk_s3::config::Credentials::new(
-                &config.minio_access_key,
-                &config.minio_secret_key,
-                None,
-                None,
-                "minio",
-            ))
-            .region(aws_sdk_s3::config::Region::new("us-east-1"))
-            .endpoint_url(format!("http://{}", config.minio_endpoint))
-            .force_path_style(true)
-            .build();
-
-        let client = aws_sdk_s3::Client::from_conf(s3_config);
-
-        match client.head_bucket().bucket(&config.minio_bucket).send().await {
-            Ok(_) => tracing::info!("Minio bucket '{}' ready", config.minio_bucket),
-            Err(_) => {
-                tracing::info!("Creating Minio bucket '{}'", config.minio_bucket);
-                client.create_bucket().bucket(&config.minio_bucket).send().await?;
-                tracing::info!("Minio bucket '{}' created", config.minio_bucket);
+    // Minio bersifat opsional: bucket dipastikan kalau bisa, kalau tidak
+    // aplikasi tetap jalan dan hanya fitur media yang gagal saat dipakai.
+    match media::s3_client(&config) {
+        Ok(client) => {
+            if let Err(err) = media::ensure_bucket(&client, &config.minio_bucket).await {
+                tracing::warn!("Minio belum siap, fitur media nonaktif sementara: {err}");
+            } else {
+                tracing::info!("Minio bucket '{}' siap", config.minio_bucket);
             }
+        }
+        Err(err) => {
+            tracing::warn!("{err}; fitur media nonaktif sementara");
         }
     }
 
@@ -76,12 +74,21 @@ async fn main() -> anyhow::Result<()> {
 
     let app = Router::new()
         .route("/health", get(api::health::handler))
+        // Halaman publik tidak butuh token: konten yang sudah published
+        // harus bisa dibaca crawler dan pengunjung tanpa login.
+        .route("/p/{slug}", get(api::public::product_page))
+        .route("/blog/{slug}", get(api::public::blog_post))
+        .route("/sitemap.xml", get(api::public::sitemap))
         .nest("/api/v1/auth", public_routes)
         .nest("/api/v1", protected_routes)
+        // products/public handlers extract Extension<Arc<DbPool>>, while the
+        // older handlers extract Extension<PgPool>. Provide both so neither
+        // group fails with "Missing request extension".
         .layer(Extension(pool.clone()))
+        .layer(Extension((*pool).clone()))
         .layer(Extension(config.clone()))
         .layer(Extension(config.salak_url.clone()))
-        .layer(CorsLayer::permissive())
+        .layer(cors_layer(&config))
         .layer(TraceLayer::new_for_http());
 
     let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
@@ -91,4 +98,28 @@ async fn main() -> anyhow::Result<()> {
     axum::serve(listener, app).await?;
 
     Ok(())
+}
+
+/// CORS dibatasi ke origin yang diizinkan; `*` berarti semua origin.
+fn cors_layer(config: &config::Config) -> CorsLayer {
+    use tower_http::cors::AllowOrigin;
+
+    if config
+        .cors_allowed_origins
+        .iter()
+        .any(|origin| origin == "*")
+    {
+        return CorsLayer::permissive();
+    }
+
+    let origins: Vec<axum::http::HeaderValue> = config
+        .cors_allowed_origins
+        .iter()
+        .filter_map(|origin| origin.parse().ok())
+        .collect();
+
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::list(origins))
+        .allow_methods(tower_http::cors::Any)
+        .allow_headers(tower_http::cors::Any)
 }

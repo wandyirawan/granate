@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS media_variants (
 CREATE INDEX idx_media_variants_media ON media_variants(media_id);
 
 -- Product pages: CMS-rich content linked to Salak products
+-- Note: This table is kept for future use. Currently SEO is stored on parent_products.
 CREATE TABLE IF NOT EXISTS product_pages (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     salak_product_id INT NOT NULL,
