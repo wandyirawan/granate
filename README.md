@@ -2,26 +2,27 @@
 
 > *From the Spanish "granate" — pomegranate. Small fruit, packed with goodness.*
 
-A **lightweight headless CMS** written in Rust (Axum + PostgreSQL), intended to run comfortably on a small VPS. Content lives in JSONB columns, media in an S3-compatible store (Minio), and authentication is delegated to [Mangosteen](https://github.com/wandyirawan/mangosteen) via JWKS-verified RS256 JWTs.
+A **lightweight headless CMS** written in Rust (Axum + PostgreSQL), intended to run comfortably on a small VPS. Content lives in JSONB columns, media in an S3-compatible store (Minio), and authentication is delegated to an external IAM via JWKS-verified RS256 JWTs — both [Mangosteen](https://github.com/wandyirawan/mangosteen) and [sanca](https://github.com/wandyirawan/sanca) work, chosen purely through configuration.
 
 ## Status
 
-**Prototype — not production-ready.** Core content-type/entry/tag CRUD, media upload, the product/variant APIs and delegated JWT verification work, but several gaps remain: JWKS keys are fetched only once at startup (no rotation refresh), there is no role/permission enforcement, the HTML product/blog/sitemap handlers in `src/api/public.rs` are not wired to any route, and the `/products/search` and `/products/{slug}` route patterns overlap. Tests require a live local PostgreSQL test database. See **Not implemented / planned** below for features that do not exist yet.
+**Prototype — not production-ready.** Core content-type/entry/tag CRUD, media upload, the product/variant APIs and delegated JWT verification work, but several gaps remain: the HTML product/blog/sitemap handlers in `src/api/public.rs` are not wired to any route, and the `/products/search` and `/products/{slug}` route patterns overlap. Tests require a live local PostgreSQL test database. See **Not implemented / planned** below for features that do not exist yet.
 
 ## Philosophy
 
 - **Minimal footprint** — low memory, small binary, fast startup
 - **No bloat** — JSONB content in PostgreSQL, no ORM ceremony
-- **Delegated auth** — trusts Mangosteen's JWTs; no local users table
+- **Delegated auth** — trusts IAM-issued JWTs; no local users table
+- **IAM-agnostic** — works with Mangosteen or sanca (or any JWKS RS256 IAM), selected via env vars
 - **API-first** — features are exposed as REST endpoints under `/api/v1`
 - **Media management** — image upload with a thumbnail plus catalog/full variants for larger images, stored in Minio
-- **Small core, external dependencies** — PostgreSQL, Minio and Mangosteen are separate services; swapping them currently requires code changes, not just configuration
+- **Small core, external dependencies** — PostgreSQL, Minio and the IAM are separate services; swapping the IAM only needs configuration
 
 ## Architecture
 
 ```
 ┌─────────────────────┐     JWT (RS256)     ┌──────────────────────────┐
-│    Mangosteen       │ ◄────────────────── │        Granate           │
+│  Mangosteen/sanca   │ ◄────────────────── │        Granate           │
 │    (IAM Service)    │                     │      (CMS Service)       │
 │                     │                     │                          │
 │  DB: SQLite         │                     │  DB: PostgreSQL          │
@@ -37,10 +38,10 @@ A **lightweight headless CMS** written in Rust (Axum + PostgreSQL), intended to 
         └────────────────────┘
 ```
 
-- **No local auth** — tokens are verified against Mangosteen's JWKS; user info comes from claims
+- **No local auth** — tokens are verified against the IAM's JWKS; user info comes from claims
 - **No users table** — Granate is stateless regarding identity
 - **Separate databases** — each service owns its own data
-- **JWKS-based validation** — keys are fetched from `MANGOSTEEN_JWKS_URL` once at startup
+- **JWKS-based validation** — keys are fetched from `IAM_JWKS_URL` at startup and refreshed on demand when a token carries an unknown `kid` (key rotation does not require a restart)
 
 ## Quick Start
 
@@ -49,7 +50,7 @@ A **lightweight headless CMS** written in Rust (Axum + PostgreSQL), intended to 
 - Rust 1.80+
 - PostgreSQL 16+ (or an existing shared instance; see `docker-compose.yml`)
 - Minio (S3-compatible storage for media)
-- [Mangosteen](https://github.com/wandyirawan/mangosteen) running on port 4001 (provides auth and JWKS)
+- [Mangosteen](https://github.com/wandyirawan/mangosteen) or [sanca](https://github.com/wandyirawan/sanca) running (provides auth and JWKS)
 - Salak (optional, for product enrichment)
 
 ### Setup
@@ -65,8 +66,8 @@ git clone https://github.com/wandyirawan/granate && cd granate
 cp .env.example .env
 # Set the three required values in .env:
 #   DATABASE_URL=postgresql://granate:<password>@localhost:5433/granate
-#   MANGOSTEEN_URL=http://localhost:4001
-#   MANGOSTEEN_JWKS_URL=http://localhost:4001/api/.well-known/jwks.json
+#   IAM_URL=http://localhost:4001
+#   IAM_JWKS_URL=http://localhost:4001/api/.well-known/jwks.json
 # Everything else has a safe local default.
 
 # 4. Run (migrations are applied automatically at startup)
@@ -82,10 +83,12 @@ Read by `src/config.rs`. Only the first three are required; startup fails if any
 | Variable | Required | Description | Default |
 |---|---|---|---|
 | `DATABASE_URL` | Yes | PostgreSQL connection string | — |
-| `MANGOSTEEN_URL` | Yes | Mangosteen base URL (for login/register/me proxying) | — |
-| `MANGOSTEEN_JWKS_URL` | Yes | JWKS endpoint used to verify RS256 JWTs | — |
-| `MANGOSTEEN_JWT_ISSUER` | No | Expected `iss` claim; when set it must match | — |
-| `MANGOSTEEN_JWT_AUDIENCE` | No | Expected `aud` claim; when set it must match | — |
+| `IAM_URL` | Yes | IAM base URL (Mangosteen or sanca; login/register/me proxying) | — |
+| `IAM_JWKS_URL` | Yes | JWKS endpoint used to verify RS256 JWTs | — |
+| `IAM_PROFILE_PATH` | No | Path of the token-owner profile endpoint used by `GET /api/v1/auth/me` | `/api/users/me` (Mangosteen) |
+| `IAM_APP_SLUG` | No | App slug sent as `app_slug` on login; needed when the IAM is sanca | — |
+| `IAM_JWT_ISSUER` | No | Expected `iss` claim; when set it must match | — |
+| `IAM_JWT_AUDIENCE` | No | Expected `aud` claim; when set it must match | — |
 | `MUTATING_ROLES` | No | Roles allowed to call mutating routes; `*` allows all | `admin,superadmin` |
 | `CORS_ALLOWED_ORIGINS` | No | Comma-separated browser origins; `*` allows any | empty (same-origin only) |
 | `PUBLIC_BASE_URL` | No | Base URL for absolute links in `sitemap.xml` | `https://localhost:4004` |
@@ -99,18 +102,20 @@ Read by `src/config.rs`. Only the first three are required; startup fails if any
 
 `RUST_LOG` is optional and only controls tracing verbosity (e.g. `RUST_LOG=granate=debug`); it is not read by `Config`.
 
-> Note: older configs referenced `MANGOSTEEN_JWT_PUBLIC_KEY_FILE` and a checked-in `mangosteen_public_key.pem`. Neither is used — verification goes through `MANGOSTEEN_JWKS_URL`.
+> Note: older configs referenced `MANGOSTEEN_JWT_PUBLIC_KEY_FILE` and a checked-in `mangosteen_public_key.pem`. Neither is used — verification goes through `IAM_JWKS_URL`.
+
+> Legacy aliases: the `MANGOSTEEN_URL`, `MANGOSTEEN_JWKS_URL`, `MANGOSTEEN_JWT_ISSUER` and `MANGOSTEEN_JWT_AUDIENCE` variables still work as fallbacks for the corresponding `IAM_*` variables, but prefer the generic names going forward.
 
 ## API
 
-Public content routes (`/p/{slug}`, `/blog/{slug}`, `/sitemap.xml`) and `GET /health` need no token. Everything under `/api/v1` except login/register requires an `Authorization: Bearer <token>` header with a valid Mangosteen JWT.
+Public content routes (`/p/{slug}`, `/blog/{slug}`, `/sitemap.xml`) and `GET /health` need no token. Everything under `/api/v1` except login/register requires an `Authorization: Bearer <token>` header with a valid IAM-issued JWT.
 
 ### Public
 
 ```bash
 GET  /health                      # {"status":"healthy","service":"granate"}
-POST /api/v1/auth/login           # proxy to Mangosteen /api/auth/login
-POST /api/v1/auth/register        # proxy to Mangosteen /api/auth/register
+POST /api/v1/auth/login           # proxy to IAM /api/auth/login
+POST /api/v1/auth/register        # proxy to IAM /api/auth/register
 GET  /p/{slug}                    # HTML product page (published products only)
 GET  /blog/{slug}                 # HTML blog post (published entries only)
 GET  /sitemap.xml                 # XML sitemap of published products + posts
@@ -122,7 +127,7 @@ Login/register body: `{"email":"...","password":"..."}` (register also accepts `
 
 ```bash
 # Auth
-GET    /api/v1/auth/me                  # proxy to Mangosteen /api/users/me
+GET    /api/v1/auth/me                  # proxy to the IAM profile endpoint (IAM_PROFILE_PATH)
 
 # Content types
 POST   /api/v1/content-types
@@ -172,7 +177,16 @@ GET    /api/v1/health
 
 ### Authorization
 
-Mutating routes (`POST`, `PUT`, `PATCH`, `DELETE`) require a token whose `role` is listed in `MUTATING_ROLES`; otherwise the API answers `403`. `exp` is always validated, `aud` must always be present, and `iss`/`aud` values are checked when `MANGOSTEEN_JWT_ISSUER` / `MANGOSTEEN_JWT_AUDIENCE` are configured. If the token carries an unknown `kid`, the JWKS is refreshed once before the request is rejected — key rotation in Mangosteen no longer requires a restart.
+Mutating routes (`POST`, `PUT`, `PATCH`, `DELETE`) require a token whose `role` is listed in `MUTATING_ROLES`; otherwise the API answers `403`. The `role` claim may be a single string (Mangosteen) or an array (sanca) — both are accepted and membership is checked against every role the token carries. `exp` is always validated, `aud` must always be present, and `iss`/`aud` values are checked when `IAM_JWT_ISSUER` / `IAM_JWT_AUDIENCE` are configured. If the token carries an unknown `kid`, the JWKS is refreshed once before the request is rejected — key rotation in the IAM no longer requires a restart.
+
+### IAM compatibility
+
+| IAM | Notes |
+|---|---|
+| [Mangosteen](https://github.com/wandyirawan/mangosteen) | Default baseline: `role` is a single string, profile at `/api/users/me`, no `app_slug` needed |
+| [sanca](https://github.com/wandyirawan/sanca) | `role` is an array, profile at `/api/auth/me` (set `IAM_PROFILE_PATH=/api/auth/me`), login requires `app_slug` (set `IAM_APP_SLUG=<app-slug>`) |
+
+`GET /api/v1/auth/me` deserializes the profile response tolerantly (`sub` doubles as `id`, missing `email`/`active` get defaults, `role` may be string or array), so both IAM shapes proxy through unchanged. Register sends both `name` (Mangosteen) and `display_name` (sanca) — whichever field an IAM does not know is ignored on its side.
 
 ### Media variants
 
@@ -189,8 +203,8 @@ The following are **not** present in this codebase:
 
 - Webhooks, API keys, scheduled/background jobs, an admin UI, and i18n/localization
 - API versioning beyond the `/api/v1` path prefix
-- Fine-grained permission scopes: `scope` claims are parsed but only the single `role` claim is enforced
-- Pluggable storage/auth backends: PostgreSQL, Minio and Mangosteen are currently fixed choices
+- Fine-grained permission scopes: `scope` claims are parsed but only `role` membership is enforced
+- Pluggable storage backends: PostgreSQL and Minio are currently fixed choices (the IAM is already swappable via env)
 - Media upload requires `MINIO_ACCESS_KEY`/`MINIO_SECRET_KEY`; without them the feature is disabled (there is no default credential)
 
 ## Database
@@ -211,10 +225,10 @@ Migrations run automatically at startup. Their version prefixes must stay unique
 
 ## Auth Flow
 
-1. `POST /api/v1/auth/login` (or `/register`) proxies to Mangosteen and returns its JWT pair.
+1. `POST /api/v1/auth/login` (or `/register`) proxies to the IAM and returns its JWT pair.
 2. Protected requests include `Authorization: Bearer <access_token>`.
 3. The middleware reads the token's `kid`, verifies the RS256 signature against the JWKS, refreshes the JWKS once if the `kid` is unknown, and inserts claims (`sub`, `email`, `role`, `scope`, `exp`) into the request.
-4. Mutating routes additionally require a role listed in `MUTATING_ROLES`; `GET /api/v1/auth/me` proxies the token to Mangosteen's `/api/users/me`.
+4. Mutating routes additionally require a role listed in `MUTATING_ROLES`; `GET /api/v1/auth/me` proxies the token to the IAM profile endpoint (`IAM_PROFILE_PATH`).
 
 There is no local user store: authorization is derived from the IAM token, and the role check is the only policy enforced locally.
 
@@ -264,7 +278,7 @@ Granate is the **body/CMS** of **Pomegranate** (🍎), combined with **Pome** (h
 
 - **Pome** (Head) → Bun + Hono + HTMX + Alpine.js + Pico CSS
 - **Granate** (Body) → Rust + Axum + PostgreSQL (this repo)
-- **Mangosteen** (Auth) → Go + Fiber + SQLite
+- **Mangosteen** (Auth) → Go + Fiber + SQLite — or sanca (Rust), chosen via env
 - **Salak** (Product) → Python + FastAPI + Granian
 - **Kelapa** (Ecommerce) → Elixir + Phoenix + Elm
 

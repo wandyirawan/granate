@@ -25,7 +25,7 @@ fn auth() -> AuthenticatedUser {
     AuthenticatedUser(Claims {
         sub: Uuid::new_v4().to_string(),
         email: "tags-test@example.com".into(),
-        role: "admin".into(),
+        role: vec!["admin".to_string()],
         scope: vec![],
         exp: u64::MAX as usize,
     })

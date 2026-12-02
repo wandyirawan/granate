@@ -38,10 +38,10 @@ async fn main() -> anyhow::Result<()> {
     let pool = Arc::new(db::create_pool(&config.database_url).await?);
     sqlx::migrate!().run(pool.as_ref()).await?;
 
-    let jwks = middleware::jwt::fetch_jwks(&config.mangosteen_jwks_url).await?;
+    let jwks = middleware::jwt::fetch_jwks(&config.iam_jwks_url).await?;
     let auth_state = Arc::new(middleware::AuthState {
         jwks: std::sync::RwLock::new(jwks),
-        jwks_url: config.mangosteen_jwks_url.clone(),
+        jwks_url: config.iam_jwks_url.clone(),
         issuer: config.jwt_issuer.clone(),
         audience: config.jwt_audience.clone(),
         mutating_roles: config.mutating_roles.clone(),

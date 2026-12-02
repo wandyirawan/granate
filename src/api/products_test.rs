@@ -19,8 +19,10 @@ async fn test_pool() -> PgPool {
 fn test_config() -> Arc<Config> {
     Arc::new(Config {
         database_url: test_database_url(),
-        mangosteen_url: "http://localhost:3001".into(),
-        mangosteen_jwks_url: "http://localhost:3001/jwks".into(),
+        iam_url: "http://localhost:3001".into(),
+        iam_jwks_url: "http://localhost:3001/jwks".into(),
+        iam_profile_path: "/api/users/me".into(),
+        iam_app_slug: None,
         jwt_issuer: None,
         jwt_audience: None,
         mutating_roles: vec!["*".to_string()],

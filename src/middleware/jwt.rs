@@ -87,7 +87,7 @@ pub async fn jwt_middleware(
     // sehingga bisa disesuaikan tanpa recompile.
     if is_mutating(request.method()) && !role_allowed(&auth_state, &token_data.claims.role) {
         tracing::warn!(
-            "Role '{}' tidak diizinkan untuk {} {}",
+            "Role {:?} tidak diizinkan untuk {} {}",
             token_data.claims.role,
             request.method(),
             request.uri().path()
@@ -110,10 +110,11 @@ fn is_mutating(method: &axum::http::Method) -> bool {
     )
 }
 
-/// Apakah role user ada di daftar role yang diizinkan.
-pub fn role_allowed(auth_state: &super::AuthState, role: &str) -> bool {
-    let role = role.trim();
-
+/// Apakah salah satu role user ada di daftar role yang diizinkan.
+///
+/// Token bisa membawa satu role (Mangosteen, string tunggal) atau banyak
+/// (sanca, array) — keduanya sudah dinormalisasi ke `Vec<String>` di `Claims`.
+pub fn role_allowed(auth_state: &super::AuthState, roles: &[String]) -> bool {
     if auth_state
         .mutating_roles
         .iter()
@@ -122,16 +123,17 @@ pub fn role_allowed(auth_state: &super::AuthState, role: &str) -> bool {
         return true;
     }
 
-    auth_state
-        .mutating_roles
-        .iter()
-        .any(|allowed| allowed.eq_ignore_ascii_case(role))
+    auth_state.mutating_roles.iter().any(|allowed| {
+        roles
+            .iter()
+            .any(|role| allowed.eq_ignore_ascii_case(role.trim()))
+    })
 }
 
 /// Aturan validasi token mengikuti konfigurasi aplikasi.
 ///
 /// `exp` dan `sub` selalu wajib; `aud` wajib ada (nilai dicek kalau
-/// `MANGOSTEEN_JWT_AUDIENCE` diset); `iss` dicek kalau dikonfigurasi.
+/// `IAM_JWT_AUDIENCE` diset); `iss` dicek kalau dikonfigurasi.
 fn validation_for(auth_state: &super::AuthState) -> Validation {
     let mut validation = Validation::new(jsonwebtoken::Algorithm::RS256);
     validation.set_required_spec_claims(&["exp", "sub", "aud"]);

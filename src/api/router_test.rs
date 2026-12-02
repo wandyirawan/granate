@@ -14,7 +14,7 @@ use sqlx::PgPool;
 use std::sync::{Arc, RwLock};
 use tower::ServiceExt;
 
-use crate::{api, config::Config, middleware::AuthState};
+use crate::{api, config::Config, middleware::jwt::role_allowed, middleware::AuthState};
 
 fn test_database_url() -> String {
     std::env::var("TEST_DATABASE_URL")
@@ -24,8 +24,10 @@ fn test_database_url() -> String {
 fn test_config() -> Arc<Config> {
     Arc::new(Config {
         database_url: test_database_url(),
-        mangosteen_url: "http://localhost:3001".into(),
-        mangosteen_jwks_url: "http://localhost:3001/jwks".into(),
+        iam_url: "http://localhost:3001".into(),
+        iam_jwks_url: "http://localhost:3001/jwks".into(),
+        iam_profile_path: "/api/users/me".into(),
+        iam_app_slug: None,
         jwt_issuer: None,
         jwt_audience: None,
         mutating_roles: vec!["admin".to_string()],
@@ -61,7 +63,7 @@ fn app_without_auth(pool: Arc<PgPool>, config: Arc<Config>) -> Router {
 fn app_with_auth(pool: Arc<PgPool>, config: Arc<Config>) -> Router {
     let auth_state = Arc::new(AuthState {
         jwks: RwLock::new(jsonwebtoken::jwk::JwkSet { keys: vec![] }),
-        jwks_url: config.mangosteen_jwks_url.clone(),
+        jwks_url: config.iam_jwks_url.clone(),
         issuer: config.jwt_issuer.clone(),
         audience: config.jwt_audience.clone(),
         mutating_roles: config.mutating_roles.clone(),
@@ -181,8 +183,21 @@ fn test_mutating_role_gate() {
         mutating_roles: vec!["admin".to_string()],
     };
 
-    assert!(crate::middleware::jwt::role_allowed(&auth_state, "admin"));
-    assert!(crate::middleware::jwt::role_allowed(&auth_state, "ADMIN"));
-    assert!(!crate::middleware::jwt::role_allowed(&auth_state, "user"));
-    assert!(!crate::middleware::jwt::role_allowed(&auth_state, ""));
+    // Bentuk Mangosteen: satu role string.
+    assert!(role_allowed(&auth_state, &["admin".to_string()]));
+    assert!(role_allowed(&auth_state, &["ADMIN".to_string()]));
+    assert!(!role_allowed(&auth_state, &["user".to_string()]));
+    assert!(!role_allowed(&auth_state, &["".to_string()]));
+
+    // Bentuk sanca: beberapa role sekaligus.
+    assert!(role_allowed(
+        &auth_state,
+        &["user".to_string(), "admin".to_string()]
+    ));
+    assert!(!role_allowed(
+        &auth_state,
+        &["user".to_string(), "editor".to_string()]
+    ));
+    // Tanpa role sama sekali (vec kosong) berarti tidak diizinkan.
+    assert!(!role_allowed(&auth_state, &[]));
 }
